@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#000000" />
+<title>SanDisk Optimus — Tetris</title>
+<style>
+  /* ---------- Reset / mobile hygiene ---------- */
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #000; overflow: hidden; position: fixed;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: #fff;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    touch-action: none; overscroll-behavior: none;
+  }
+
+  :root {
+    --cell: 24px;
+    --red: #e60012;          /* SanDisk red accent */
+    --red-soft: #ff3b46;
+    --bg: #0d1117;
+    --panel: #161b22;
+    --muted: #8b94a3;
+    --grid-empty: rgba(255,255,255,0.04);
+    --grid-line: #0b0e13;
+  }
+
+  /* ---------- Frame: 9:16 letterbox in landscape, fill in portrait ---------- */
+  #frame {
+    position: absolute; inset: 0; margin: auto;
+    background: var(--bg); overflow: hidden;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  @media (orientation: portrait)  { #frame { width: 100vw;          height: 100svh; } }
+  @media (orientation: landscape) { #frame { width: calc(100svh*9/16); height: 100svh; } }
+  @supports (height: 100dvh) {
+    @media (orientation: portrait)  { #frame { height: 100dvh; } }
+    @media (orientation: landscape) { #frame { height: 100dvh; width: calc(100dvh*9/16); } }
+  }
+
+  /* ---------- Screens ---------- */
+  .screen { position: absolute; inset: 0; display: none; flex-direction: column;
+            align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  .screen.active { display: flex; }
+
+  /* ---------- Intro ---------- */
+  .intro-line { font-size: clamp(22px, 5.4vw, 42px); font-weight: 800; line-height: 1.3; max-width: 92%; }
+  .intro-sub  { margin-top: 14px; color: var(--muted); font-size: clamp(13px, 3.2vw, 18px); max-width: 80%; }
+  .tap-prompt {
+    position: absolute; bottom: 11%; left: 0; right: 0;
+    font-size: clamp(16px, 4.4vw, 26px); font-weight: 700; color: var(--red-soft);
+    animation: floaty 1.6s ease-in-out infinite;
+  }
+  @keyframes floaty { 0%,100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-12px); opacity: 0.55; } }
+  .brand { position: absolute; top: 7%; left:0; right:0; font-weight: 800; letter-spacing: 3px;
+           font-size: clamp(13px, 3.4vw, 18px); color: var(--red); text-transform: uppercase; }
+
+  /* ---------- Countdown ---------- */
+  .count-num { font-size: clamp(80px, 26vw, 180px); font-weight: 900; color: var(--red); line-height: 1; }
+  .count-sub { margin-top: 10px; font-size: clamp(16px, 4.4vw, 28px); font-weight: 600; }
+
+  /* ---------- Game screen ---------- */
+  #screen-game { padding: 0; justify-content: flex-start; }
+  #game { width: 100%; height: 100%; display: flex; flex-direction: column; padding: 10px; gap: 8px; }
+  #header { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: flex-start; padding: 2px 4px; }
+  .box { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .box-label { font-size: 10px; letter-spacing: 1.4px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+  .mini-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); gap: 1px;
+    width: calc(var(--cell) * 3.2); height: calc(var(--cell) * 3.2);
+    background: rgba(255,255,255,0.025); border-radius: 6px; padding: 3px;
+  }
+  .mcell { border-radius: 2px; }
+
+  #play { flex: 1 1 auto; min-height: 0; display: flex; justify-content: center; align-items: center; gap: 6px; }
+
+  #penalty { display: grid; grid-template-rows: repeat(5, var(--cell)); gap: 2px; align-self: center; }
+  .pcell { width: calc(var(--cell) * 0.7); height: var(--cell); background: rgba(255,255,255,0.04);
+           border-radius: 3px; transition: background 0.12s ease; }
+  .pcell.filled { background: #424955; box-shadow: inset 0 0 5px rgba(0,0,0,0.7); }
+
+  #board {
+    display: grid; grid-template-columns: repeat(10, var(--cell)); grid-template-rows: repeat(20, var(--cell));
+    gap: 1px; background: var(--grid-line); padding: 3px; border-radius: 5px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.06);
+  }
+  .cell { width: var(--cell); height: var(--cell); background: var(--grid-empty); border-radius: 2px; }
+
+  /* Tetromino colors (block look = base color + subtle inner light) */
+  .t-i { background: #1ec9d6; } .t-o { background: #f1c40f; } .t-t { background: #a55cf0; }
+  .t-s { background: #2ecc71; } .t-z { background: #e74c3c; } .t-j { background: #3b82f6; }
+  .t-l { background: #f39c12; } .t-gray { background: #5a616d; }
+  .cell.t-i, .cell.t-o, .cell.t-t, .cell.t-s, .cell.t-z, .cell.t-j, .cell.t-l, .cell.t-gray,
+  .mcell.t-i, .mcell.t-o, .mcell.t-t, .mcell.t-s, .mcell.t-z, .mcell.t-j, .mcell.t-l {
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.18), inset 0 -3px 4px rgba(0,0,0,0.28);
+  }
+  .cell.t-ghost { background: transparent; box-shadow: inset 0 0 0 2px rgba(255,255,255,0.22); }
+
+  /* Danger glow */
+  #board.danger { animation: blinkDanger 0.5s steps(1, end) infinite; }
+  @keyframes blinkDanger {
+    0%, 49%   { box-shadow: 0 0 0 1px rgba(255,255,255,0.06); }
+    50%, 100% { box-shadow: 0 0 18px 5px rgba(230,0,18,0.85), inset 0 0 16px rgba(230,0,18,0.55), 0 0 0 2px var(--red); }
+  }
+
+  /* ---------- Tutorial overlay ---------- */
+  #tutorial {
+    position: absolute; left: 0; right: 0; bottom: 0; top: 0;
+    display: none; flex-direction: column; align-items: center; justify-content: flex-end;
+    padding: 0 18px 16%; pointer-events: none;
+    background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.35) 45%, rgba(0,0,0,0) 70%);
+  }
+  .tut-card { background: rgba(18,22,29,0.96); border: 1.5px solid var(--red); border-radius: 16px;
+              padding: 18px 22px; max-width: 86%; text-align: center; box-shadow: 0 8px 30px rgba(0,0,0,0.5); }
+  .tut-icon { font-size: 40px; line-height: 1; margin-bottom: 6px; animation: nudge 1.2s ease-in-out infinite; }
+  .tut-text { font-size: clamp(16px, 4.4vw, 22px); font-weight: 700; }
+  .tut-do   { margin-top: 6px; font-size: 13px; color: var(--red-soft); font-weight: 700; letter-spacing: 1px; }
+  .tut-hint { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .tut-prog { margin-top: 12px; font-size: 12px; color: var(--muted); letter-spacing: 2px; }
+  @keyframes nudge { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+
+  /* ---------- Game over ---------- */
+  .go-title { font-size: clamp(42px, 13vw, 96px); font-weight: 900; color: var(--red);
+              letter-spacing: 3px; margin: 0; text-shadow: 0 0 24px rgba(230,0,18,0.5); }
+  .go-time  { color: var(--muted); margin: 8px 0 26px; font-size: clamp(13px, 3.4vw, 18px); }
+  .go-cta   { font-size: clamp(17px, 4.8vw, 26px); line-height: 1.5; margin-bottom: 22px; font-weight: 600; max-width: 88%; }
+  .go-cta b { color: var(--red-soft); }
+  button { font-family: inherit; cursor: pointer; border: none; border-radius: 12px;
+           padding: 15px 30px; font-size: 16px; font-weight: 800; touch-action: manipulation; }
+  .go-buy   { background: var(--red); color: #fff; margin-bottom: 14px; box-shadow: 0 6px 20px rgba(230,0,18,0.4); }
+  .go-buy:active { transform: translateY(1px); }
+  .go-retry { background: #20262f; color: #fff; border: 1px solid #39414c; }
+  .go-retry:active { transform: translateY(1px); }
+</style>
+</head>
+<body>
+<div id="frame">
+
+  <!-- INTRO -->
+  <section id="screen-intro" class="screen active">
+    <div class="brand">SanDisk Optimus</div>
+    <h1 class="intro-line">Need high speed,<br>high capacity storage?</h1>
+    <p class="intro-sub">Prove you can keep up. Survive the board.</p>
+    <div class="tap-prompt">tap to begin</div>
+  </section>
+
+  <!-- COUNTDOWN -->
+  <section id="screen-countdown" class="screen">
+    <div class="count-num" id="count-num">5</div>
+    <div class="count-sub">get ready to game!</div>
+  </section>
+
+  <!-- GAME -->
+  <section id="screen-game" class="screen">
+    <div id="game">
+      <div id="header">
+        <div class="box">
+          <span class="box-label">Reserve</span>
+          <div class="mini-grid" id="reserve-grid"></div>
+        </div>
+        <div class="box">
+          <span class="box-label">Next Piece</span>
+          <div class="mini-grid" id="next-grid"></div>
+        </div>
+      </div>
+      <div id="play">
+        <div id="penalty"></div>
+        <div id="board"></div>
+      </div>
+    </div>
+
+    <div id="tutorial">
+      <div class="tut-card">
+        <div class="tut-icon" id="tut-icon">⟳</div>
+        <div class="tut-text" id="tut-text">Tap to rotate</div>
+        <div class="tut-do" id="tut-do">DO IT TO CONTINUE</div>
+        <div class="tut-hint" id="tut-hint"></div>
+        <div class="tut-prog" id="tut-prog">1 / 5</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- GAME OVER -->
+  <section id="screen-gameover" class="screen">
+    <h1 class="go-title">GAME OVER</h1>
+    <p class="go-time" id="go-time">You survived 0.0s</p>
+    <p class="go-cta">Need space for more?<br><b>SanDisk Optimus</b>, available at:</p>
+    <button class="go-buy" id="buy-btn">Shop SanDisk Optimus</button>
+    <button class="go-retry" id="retry-btn">try again</button>
+  </section>
+
+</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   SanDisk Optimus — Tetris prototype
+   Single-file, native JS. Organized as: constants → state → render →
+   mechanics → difficulty → penalty → tutorial → input → loop → boot.
+   ========================================================================= */
+
+/* ---------------- Tunable constants ---------------- */
+const COLS = 10, ROWS = 20;
+const EMPTY = 0, GRAY = "G";
+const GRACE_PIECES = 5;        // pieces 1..5 = grace (no penalty, 1 row/sec)
+const RAMP_PIECES  = 10;       // ramp window after grace
+const RAMP_FACTOR  = 0.9;      // each ramp piece -> intervals * 0.9 (10% faster)
+const PENALTY_MAX  = 5;        // gray blocks before a garbage dump
+const BASE_GRAVITY_MS = 1000;  // grace fall speed (1 row / second)
+const BASE_PENALTY_MS = 1000;  // grace penalty fill rate
+const SOFT_DROP_INTERVAL_MS = 45;
+const DANGER_ROWS = 5;         // glow when a block reaches the top 5 rows
+const SHOW_GHOST = true;       // landing preview (set false for strict-spec barebones)
+const CTA_URL = "https://www.sandisk.com";
+const COUNTDOWN_FROM = 5;
+
+// Gesture thresholds
+const TAP_MAX_MS = 200, TAP_MOVE_TOL = 10, HOLD_MS = 220, SWIPE_MIN_DIST = 24;
+
+const IS_TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+
+/* ---------------- Tetromino rotation tables (explicit [dr,dc] offsets) ---------------- */
+const TETROMINOES = {
+  I: [ [[1,0],[1,1],[1,2],[1,3]], [[0,2],[1,2],[2,2],[3,2]] ],
+  O: [ [[0,1],[0,2],[1,1],[1,2]] ],
+  T: [ [[0,1],[1,0],[1,1],[1,2]], [[0,1],[1,1],[1,2],[2,1]], [[1,0],[1,1],[1,2],[2,1]], [[0,1],[1,0],[1,1],[2,1]] ],
+  S: [ [[0,1],[0,2],[1,0],[1,1]], [[0,1],[1,1],[1,2],[2,2]] ],
+  Z: [ [[0,0],[0,1],[1,1],[1,2]], [[0,2],[1,1],[1,2],[2,1]] ],
+  J: [ [[0,0],[1,0],[1,1],[1,2]], [[0,1],[0,2],[1,1],[2,1]], [[1,0],[1,1],[1,2],[2,2]], [[0,1],[1,1],[2,0],[2,1]] ],
+  L: [ [[0,2],[1,0],[1,1],[1,2]], [[0,1],[1,1],[2,1],[2,2]], [[1,0],[1,1],[1,2],[2,0]], [[0,0],[0,1],[1,1],[2,1]] ],
+};
+const TYPES = ["I","O","T","S","Z","J","L"];
+const KICKS = [ [0,0],[0,-1],[0,1],[0,-2],[0,2],[-1,0] ]; // simple wall kicks: [dr,dc]
+const SPAWN_C = Math.floor((COLS - 4) / 2);
+
+/* ---------------- State machine ---------------- */
+const S = { INTRO: "INTRO", COUNTDOWN: "COUNTDOWN", TUTORIAL: "TUTORIAL", PLAYING: "PLAYING", GAME_OVER: "GAME_OVER" };
+let state = S.INTRO;
+
+/* ---------------- Game state ---------------- */
+let board = newBoard();
+let bag = [], nextQueue = [];
+let active = null;
+let holdType = null, holdUsedThisPiece = false;
+let piecesSpawned = 0;
+let penaltyActive = false, penaltyCount = 0;
+let softDropping = false, dangerGlow = false;
+let gravityIntervalMs = BASE_GRAVITY_MS, penaltyIntervalMs = BASE_PENALTY_MS;
+let lastGravity = 0, lastPenalty = 0, runStartTime = 0, survivalMs = 0;
+let rafId = 0, countdownTimer = 0;
+
+/* ---------------- Tutorial ---------------- */
+const TUTORIAL_STEPS = [
+  { action: "rotate", icon: "⟳",  text: "Tap to rotate the piece" },
+  { action: "move",   icon: "⟷",  text: "Swipe left / right to move" },
+  { action: "soft",   icon: "⤓",  text: "Hold to make it fall faster" },
+  { action: "hold",   icon: "⤒",  text: "Swipe up to reserve a piece" },
+  { action: "drop",   icon: "⬇",  text: "Swipe down to drop it" },
+];
+let tutStep = 0;
+
+/* ---------------- DOM refs ---------------- */
+const el = (id) => document.getElementById(id);
+const introScreen = el("screen-intro"), countdownScreen = el("screen-countdown");
+const gameScreen = el("screen-game"), gameoverScreen = el("screen-gameover");
+const boardEl = el("board"), penaltyEl = el("penalty"), playEl = el("play");
+const reserveGrid = el("reserve-grid"), nextGrid = el("next-grid");
+const countNumEl = el("count-num"), goTimeEl = el("go-time");
+const tutorialEl = el("tutorial"), tutIconEl = el("tut-icon"), tutTextEl = el("tut-text"),
+      tutHintEl = el("tut-hint"), tutProgEl = el("tut-prog");
+
+let cells = [], prevClass = [], pcells = [], reserveCells = [], nextCells = [];
+let cellPx = 24;
+
+/* ---------------- Build grids once ---------------- */
+function buildGrids() {
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < COLS * ROWS; i++) { const d = document.createElement("div"); d.className = "cell"; frag.appendChild(d); cells.push(d); prevClass.push("cell"); }
+  boardEl.appendChild(frag);
+  for (let i = 0; i < PENALTY_MAX; i++) { const d = document.createElement("div"); d.className = "pcell"; penaltyEl.appendChild(d); pcells.push(d); }
+  for (let i = 0; i < 16; i++) { const d = document.createElement("div"); d.className = "mcell"; reserveGrid.appendChild(d); reserveCells.push(d); }
+  for (let i = 0; i < 16; i++) { const d = document.createElement("div"); d.className = "mcell"; nextGrid.appendChild(d); nextCells.push(d); }
+}
+
+/* ---------------- Helpers ---------------- */
+function newBoard() { return Array.from({ length: ROWS }, () => new Array(COLS).fill(EMPTY)); }
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function refillBag() { bag = shuffle(TYPES.slice()); }
+function nextType() { if (bag.length === 0) refillBag(); return bag.pop(); }
+function topUpQueue(n = 3) { while (nextQueue.length < n) nextQueue.push(nextType()); }
+function offsets(p) { return TETROMINOES[p.type][p.rot]; }
+function getCells(p) { return offsets(p).map(([dr, dc]) => [p.r + dr, p.c + dc]); }
+function classFor(v) { return v === EMPTY ? "" : (v === GRAY ? "t-gray" : "t-" + v.toLowerCase()); }
+
+function collides(p) {
+  for (const [dr, dc] of offsets(p)) {
+    const r = p.r + dr, c = p.c + dc;
+    if (c < 0 || c >= COLS || r >= ROWS) return true;
+    if (r >= 0 && board[r][c] !== EMPTY) return true;
+  }
+  return false;
+}
+
+/* ---------------- Rendering ---------------- */
+function renderBoard() {
+  const view = new Array(COLS * ROWS).fill("");
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const v = board[r][c]; if (v !== EMPTY) view[r * COLS + c] = classFor(v);
+  }
+  if (active) {
+    if (SHOW_GHOST) {
+      const g = { type: active.type, rot: active.rot, r: active.r, c: active.c };
+      while (!collides({ ...g, r: g.r + 1 })) g.r++;
+      for (const [r, c] of getCells(g)) {
+        if (r >= 0 && r < ROWS && c >= 0 && c < COLS) { const i = r * COLS + c; if (view[i] === "") view[i] = "t-ghost"; }
+      }
+    }
+    for (const [r, c] of getCells(active)) {
+      if (r >= 0 && r < ROWS && c >= 0 && c < COLS) view[r * COLS + c] = classFor(active.type);
+    }
+  }
+  for (let i = 0; i < view.length; i++) {
+    const cls = view[i] ? "cell " + view[i] : "cell";
+    if (cls !== prevClass[i]) { cells[i].className = cls; prevClass[i] = cls; }
+  }
+}
+function drawMini(cellArr, type) {
+  for (let i = 0; i < 16; i++) cellArr[i].className = "mcell";
+  if (!type) return;
+  const cls = classFor(type);
+  for (const [r, c] of TETROMINOES[type][0]) { const i = r * 4 + c; if (i >= 0 && i < 16) cellArr[i].className = "mcell " + cls; }
+}
+function renderReserve() { drawMini(reserveCells, holdType); }
+function renderNext() { drawMini(nextCells, nextQueue[0]); }
+function renderPenalty() { for (let i = 0; i < PENALTY_MAX; i++) pcells[i].classList.toggle("filled", i >= PENALTY_MAX - penaltyCount); }
+function updateDangerGlow() {
+  let d = false;
+  for (let r = 0; r < DANGER_ROWS; r++) { if (board[r].some((c) => c !== EMPTY)) { d = true; break; } }
+  dangerGlow = d; boardEl.classList.toggle("danger", d);
+}
+function render() { renderBoard(); }
+function renderAll() { renderBoard(); renderReserve(); renderNext(); renderPenalty(); updateDangerGlow(); }
+
+/* ---------------- Core mechanics ---------------- */
+function spawn() {
+  topUpQueue();
+  active = { type: nextQueue.shift(), rot: 0, r: 0, c: SPAWN_C };
+  topUpQueue();
+  holdUsedThisPiece = false;
+  piecesSpawned++;
+  applyDifficulty();
+  if (piecesSpawned > GRACE_PIECES && !penaltyActive) { penaltyActive = true; lastPenalty = Date.now(); }
+  renderNext();
+  render();
+  return !collides(active);
+}
+
+function move(dir) {
+  if (state !== S.PLAYING && state !== S.TUTORIAL) return;
+  const cand = { ...active, c: active.c + dir };
+  if (!collides(cand)) { active = cand; render(); tutorialNotify("move"); }
+}
+
+function rotate() {
+  if (state !== S.PLAYING && state !== S.TUTORIAL) return;
+  const states = TETROMINOES[active.type];
+  const nr = (active.rot + 1) % states.length;
+  for (const [dr, dc] of KICKS) {
+    const cand = { ...active, rot: nr, r: active.r + dr, c: active.c + dc };
+    if (!collides(cand)) { active = cand; render(); tutorialNotify("rotate"); return; }
+  }
+}
+
+function stepDown() {
+  if (state === S.TUTORIAL) {
+    const cand = { ...active, r: active.r + 1 };
+    if (!collides(cand)) { active = cand; render(); }
+    if (TUTORIAL_STEPS[tutStep] && TUTORIAL_STEPS[tutStep].action === "soft") tutorialNotify("soft");
+    return;
+  }
+  if (state !== S.PLAYING) return;
+  const cand = { ...active, r: active.r + 1 };
+  if (!collides(cand)) { active = cand; render(); return; }
+  lock();
+}
+
+function softDropStart() {
+  if (state === S.TUTORIAL) {
+    if (!TUTORIAL_STEPS[tutStep] || TUTORIAL_STEPS[tutStep].action !== "soft") return;
+    for (let k = 0; k < 3; k++) { const cand = { ...active, r: active.r + 1 }; if (collides(cand)) break; active = cand; }
+    render(); tutorialNotify("soft"); return;
+  }
+  if (state !== S.PLAYING) return;
+  softDropping = true;
+}
+function softDropStop() { softDropping = false; }
+
+function hardDrop() {
+  if (state === S.TUTORIAL) {
+    if (!TUTORIAL_STEPS[tutStep] || TUTORIAL_STEPS[tutStep].action !== "drop") return; // only on the drop step
+    while (!collides({ ...active, r: active.r + 1 })) active.r++;
+    lock();
+    tutorialNotify("drop");
+    return;
+  }
+  if (state !== S.PLAYING) return;
+  while (!collides({ ...active, r: active.r + 1 })) active.r++;
+  lock();
+}
+
+function lock() {
+  for (const [r, c] of getCells(active)) {
+    if (r < 0) { render(); gameOver(); return; }
+    board[r][c] = active.type;
+  }
+  const cleared = clearLines();
+  if (cleared > 0) lastPenalty = Date.now();   // clearing resets the penalty timer
+  updateDangerGlow();
+  if (!spawn()) gameOver();
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (board[r].every((c) => c !== EMPTY)) {
+      board.splice(r, 1);
+      board.unshift(new Array(COLS).fill(EMPTY));
+      cleared++; r++; // recheck the row that shifted down
+    }
+  }
+  return cleared;
+}
+
+function hold() {
+  if (state === S.TUTORIAL && (!TUTORIAL_STEPS[tutStep] || TUTORIAL_STEPS[tutStep].action !== "hold")) return;
+  if (state !== S.PLAYING && state !== S.TUTORIAL) return;
+  if (holdUsedThisPiece) return;
+  holdUsedThisPiece = true;
+  const cur = active.type;
+  if (holdType === null) {
+    holdType = cur;
+    topUpQueue(); active = { type: nextQueue.shift(), rot: 0, r: 0, c: SPAWN_C }; topUpQueue();
+    renderNext();
+  } else {
+    const swap = holdType; holdType = cur;
+    active = { type: swap, rot: 0, r: 0, c: SPAWN_C };
+  }
+  renderReserve();
+  if (collides(active)) { render(); gameOver(); return; }
+  render();
+  tutorialNotify("hold");
+}
+
+/* ---------------- Difficulty ramp ---------------- */
+function applyDifficulty() {
+  const steps = Math.max(0, Math.min(piecesSpawned - GRACE_PIECES, RAMP_PIECES));
+  const m = Math.pow(RAMP_FACTOR, steps);
+  gravityIntervalMs = BASE_GRAVITY_MS * m;
+  penaltyIntervalMs = BASE_PENALTY_MS * m;
+}
+
+/* ---------------- Penalty system (reset & refill model) ---------------- */
+function penaltyTick(now) {
+  if (!penaltyActive) return;
+  if (now - lastPenalty < penaltyIntervalMs) return;
+  lastPenalty = now;
+  penaltyCount++;
+  if (penaltyCount >= PENALTY_MAX) {
+    penaltyCount = 0;          // reset meter, refill begins immediately
+    renderPenalty();
+    addGarbageRows(PENALTY_MAX);
+    lastPenalty = now;
+  } else {
+    renderPenalty();
+  }
+}
+
+function addGarbageRows(n) {
+  let topout = false;
+  for (let i = 0; i < n; i++) {
+    if (board[0].some((c) => c !== EMPTY)) topout = true;
+    board.shift();
+    const row = new Array(COLS).fill(GRAY);
+    row[Math.floor(Math.random() * COLS)] = EMPTY; // one random hole per row (staggered)
+    board.push(row);
+  }
+  if (active) { let guard = 0; while (collides(active) && guard < ROWS + 4) { active.r--; guard++; } }
+  updateDangerGlow();
+  render();
+  if (topout || (active && getCells(active).some(([r]) => r < 0))) gameOver();
+}
+
+/* ---------------- Tutorial flow ---------------- */
+function showTutorialStep() {
+  const s = TUTORIAL_STEPS[tutStep];
+  tutIconEl.textContent = s.icon;
+  tutTextEl.textContent = s.text;
+  tutHintEl.textContent = IS_TOUCH ? "" : "Keyboard: ← → move · ↑ rotate · ↓ down · Space drop · Shift reserve";
+  tutProgEl.textContent = (tutStep + 1) + " / " + TUTORIAL_STEPS.length;
+}
+function tutorialNotify(act) {
+  if (state !== S.TUTORIAL) return;
+  if (TUTORIAL_STEPS[tutStep] && TUTORIAL_STEPS[tutStep].action === act) {
+    tutStep++;
+    if (tutStep >= TUTORIAL_STEPS.length) setState(S.PLAYING);
+    else showTutorialStep();
+  }
+}
+
+/* ---------------- Lifecycle ---------------- */
+function resetGame() {
+  board = newBoard();
+  bag = []; nextQueue = [];
+  holdType = null; holdUsedThisPiece = false;
+  piecesSpawned = 0; penaltyActive = false; penaltyCount = 0;
+  softDropping = false; dangerGlow = false;
+  gravityIntervalMs = BASE_GRAVITY_MS; penaltyIntervalMs = BASE_PENALTY_MS;
+  survivalMs = 0;
+  topUpQueue();
+  spawn();          // piece #1 (the tutorial piece)
+  renderAll();
+}
+
+function gameOver() {
+  if (state === S.GAME_OVER) return;
+  survivalMs = Date.now() - runStartTime;
+  setState(S.GAME_OVER);
+}
+
+function startCountdown() {
+  let n = COUNTDOWN_FROM;
+  countNumEl.textContent = n;
+  countdownTimer = setInterval(() => {
+    n--;
+    if (n <= 0) { clearInterval(countdownTimer); countdownTimer = 0; setState(S.TUTORIAL); }
+    else countNumEl.textContent = n;
+  }, 1000);
+}
+
+function startPlaying() {
+  const now = Date.now();
+  runStartTime = now; lastGravity = now; lastPenalty = now;
+  if (!rafId) rafId = requestAnimationFrame(loop);
+}
+
+/* ---------------- Screen switching ---------------- */
+function showScreen(s) {
+  introScreen.classList.toggle("active", s === S.INTRO);
+  countdownScreen.classList.toggle("active", s === S.COUNTDOWN);
+  gameScreen.classList.toggle("active", s === S.TUTORIAL || s === S.PLAYING);
+  gameoverScreen.classList.toggle("active", s === S.GAME_OVER);
+  tutorialEl.style.display = (s === S.TUTORIAL) ? "flex" : "none";
+}
+
+function onExit(s) {
+  if (s === S.COUNTDOWN && countdownTimer) { clearInterval(countdownTimer); countdownTimer = 0; }
+  if (s === S.PLAYING) { if (rafId) cancelAnimationFrame(rafId); rafId = 0; softDropping = false; }
+}
+function onEnter(s) {
+  showScreen(s);
+  if (s === S.COUNTDOWN) startCountdown();
+  else if (s === S.TUTORIAL) { resetGame(); resize(); tutStep = 0; showTutorialStep(); }
+  else if (s === S.PLAYING) { resize(); startPlaying(); }
+  else if (s === S.GAME_OVER) goTimeEl.textContent = "You survived " + (survivalMs / 1000).toFixed(1) + "s";
+}
+function setState(next) { onExit(state); state = next; onEnter(next); }
+
+/* ---------------- Game loop ---------------- */
+function loop() {
+  if (state !== S.PLAYING) { rafId = 0; return; }
+  const now = Date.now();
+  const interval = softDropping ? SOFT_DROP_INTERVAL_MS : gravityIntervalMs;
+  if (now - lastGravity >= interval) { lastGravity = now; stepDown(); }
+  if (state === S.PLAYING) penaltyTick(now);  // stepDown may have ended the game
+  rafId = requestAnimationFrame(loop);
+}
+
+/* ---------------- Responsive cell sizing ---------------- */
+function resize() {
+  const rect = playEl.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return;
+  const cw = Math.floor((rect.width - 12) / (COLS + 1.5));  // board cols + penalty strip + gaps
+  const ch = Math.floor((rect.height - 6) / ROWS);
+  cellPx = Math.max(8, Math.min(cw, ch, 46));
+  document.documentElement.style.setProperty("--cell", cellPx + "px");
+}
+
+/* ---------------- Touch input ---------------- */
+let touch = null;
+function onTouchStart(e) {
+  if (state !== S.PLAYING && state !== S.TUTORIAL) return;
+  if (e.touches.length > 1) { if (touch && touch.holdTimer) clearTimeout(touch.holdTimer); touch = null; return; }
+  e.preventDefault();
+  const t = e.touches[0];
+  touch = { x0: t.clientX, y0: t.clientY, t0: Date.now(), mode: "undet", lastX: t.clientX, holdTimer: 0 };
+  touch.holdTimer = setTimeout(() => {
+    if (touch && touch.mode === "undet") { touch.mode = "hold"; softDropStart(); }
+  }, HOLD_MS);
+}
+function onTouchMove(e) {
+  if (!touch) return;
+  e.preventDefault();
+  const t = e.touches[0];
+  const dx = t.clientX - touch.x0, dy = t.clientY - touch.y0;
+  const adx = Math.abs(dx), ady = Math.abs(dy);
+  if (touch.mode === "undet") {
+    if (adx > ady && adx > TAP_MOVE_TOL) { clearTimeout(touch.holdTimer); touch.mode = "hdrag"; }
+    else if (ady >= SWIPE_MIN_DIST) {
+      clearTimeout(touch.holdTimer);
+      if (dy > 0) hardDrop(); else hold();
+      touch.mode = "consumed";
+    }
+  }
+  if (touch.mode === "hdrag") {
+    const cw = Math.max(12, cellPx);
+    while (t.clientX - touch.lastX >= cw) { move(1); touch.lastX += cw; }
+    while (touch.lastX - t.clientX >= cw) { move(-1); touch.lastX -= cw; }
+  }
+}
+function onTouchEnd(e) {
+  if (!touch) return;
+  clearTimeout(touch.holdTimer);
+  const dt = Date.now() - touch.t0;
+  const t = e.changedTouches[0];
+  const adx = Math.abs(t.clientX - touch.x0), ady = Math.abs(t.clientY - touch.y0);
+  if (touch.mode === "hold") softDropStop();
+  else if (touch.mode === "undet" && dt <= TAP_MAX_MS && adx <= TAP_MOVE_TOL && ady <= TAP_MOVE_TOL) rotate();
+  touch = null;
+}
+function onTouchCancel() {
+  if (!touch) return;
+  clearTimeout(touch.holdTimer);
+  if (touch.mode === "hold") softDropStop();
+  touch = null;
+}
+
+/* ---------------- Keyboard input ---------------- */
+function onKeyDown(e) {
+  if (state === S.INTRO) { setState(S.COUNTDOWN); return; }
+  if (state === S.GAME_OVER) { if (e.key === "Enter") setState(S.COUNTDOWN); return; }
+  if (state !== S.PLAYING && state !== S.TUTORIAL) return;
+  switch (e.key) {
+    case "ArrowLeft":  move(-1); break;
+    case "ArrowRight": move(1);  break;
+    case "ArrowUp":    if (!e.repeat) rotate(); break;
+    case "ArrowDown":  stepDown(); break;
+    case " ": case "Spacebar": if (!e.repeat) hardDrop(); break;
+    case "Shift":      if (!e.repeat) hold(); break;
+    default: return;
+  }
+  e.preventDefault();
+}
+
+/* ---------------- Boot ---------------- */
+function boot() {
+  buildGrids();
+  renderAll();
+  showScreen(S.INTRO);
+
+  introScreen.addEventListener("click", () => { if (state === S.INTRO) setState(S.COUNTDOWN); });
+  el("buy-btn").addEventListener("click", () => window.open(CTA_URL, "_blank", "noopener"));
+  el("retry-btn").addEventListener("click", () => setState(S.COUNTDOWN));
+
+  gameScreen.addEventListener("touchstart", onTouchStart, { passive: false });
+  gameScreen.addEventListener("touchmove", onTouchMove, { passive: false });
+  gameScreen.addEventListener("touchend", onTouchEnd, { passive: false });
+  gameScreen.addEventListener("touchcancel", onTouchCancel, { passive: false });
+  document.addEventListener("keydown", onKeyDown);
+
+  window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", () => { resize(); setTimeout(resize, 80); setTimeout(resize, 300); });
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", resize);
+  document.addEventListener("visibilitychange", () => {
+    // avoid a giant catch-up step / penalty burst after the tab was backgrounded
+    if (!document.hidden && state === S.PLAYING) { const now = Date.now(); lastGravity = now; lastPenalty = now; }
+  });
+}
+
+boot();
+</script>
+</body>
+</html>
